@@ -1,4 +1,4 @@
 github.com/zombocoder/go-freebsd-sysctl v0.1.0 h1:Og7wC7wtsyYrZhW2VLT5WBKwW3BnxefaMBpH2/huUyg=
 github.com/zombocoder/go-freebsd-sysctl v0.1.0/go.mod h1:ETVg0U1v3p0uKLFbRE/fIZDUZYES9l6fJgDQioah7is=
-golang.org/x/sys v0.45.0 h1:dO4czNzziLiiXplLQgBCEpCvXQ3dnkn0SdaZSYdQ+FY=
-golang.org/x/sys v0.45.0/go.mod h1:4GL1E5IUh+htKOUEOaiffhrAeqysfVGipDYzABqnCmw=
+golang.org/x/sys v0.51.0 h1:GiQbI5SIsPK6ijvHbEJTccHfVpu1NeUOzk2I0ojkU/s=
+golang.org/x/sys v0.51.0/go.mod h1:hNLxWAXmnKAxqDtdwIYC4bM9oQPEecfsnNMuSxOs3og=
