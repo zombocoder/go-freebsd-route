@@ -2,6 +2,7 @@ package route
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/netip"
 	"strings"
@@ -35,6 +36,9 @@ func TestAvailable(t *testing.T) {
 	caps, err := c.Available(ctx)
 	if err != nil || !caps.Netlink || caps.FIBs != 2 || len(caps.Families) != 2 || caps.Reason != "" {
 		t.Fatalf("%+v %v", caps, err)
+	}
+	if b, _ := json.Marshal(caps); !strings.Contains(string(b), `"families":["inet","inet6"]`) {
+		t.Errorf("json: %s", b)
 	}
 	k.p.osreldate = 1302000
 	if _, err := c.List(ctx, Filter{}); !errors.Is(err, ErrUnsupported) {

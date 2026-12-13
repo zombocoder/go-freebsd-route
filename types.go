@@ -28,6 +28,10 @@ func (f Family) String() string {
 	return "all"
 }
 
+// MarshalText encodes the family as String does (so a []Family is a
+// JSON list of names, not base64).
+func (f Family) MarshalText() ([]byte, error) { return []byte(f.String()), nil }
+
 // Type is what a route does with matching packets.
 type Type string
 

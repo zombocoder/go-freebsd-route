@@ -449,7 +449,7 @@ func TestNativeLive(t *testing.T) {
 			}
 		}
 	}
-	ev["scale"] = map[string]any{"routes": many, "add_ms": addTime.Milliseconds(), "list_ms": listTime.Milliseconds()}
+	ev["scale"] = map[string]any{"routes": many, "add_ms": addTime.Milliseconds(), "list_us": listTime.Microseconds()}
 	ok(fmt.Sprintf("%d routes added, listed (%v), deleted", many, listTime.Round(time.Millisecond)))
 
 	ev["checks"] = checks

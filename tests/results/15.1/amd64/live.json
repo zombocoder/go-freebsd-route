@@ -1,0 +1,40 @@
+{
+  "capabilities": {
+    "netlink": true,
+    "fibs": 2,
+    "multipath": true,
+    "ipv4_via_ipv6": true,
+    "families": [
+      "inet",
+      "inet6"
+    ],
+    "osreldate": 1501000
+  },
+  "checks": [
+    "list matches netstat in every fib",
+    "connected and link-local routes read, protected",
+    "add in fib 1, read back, route(8) agrees, fib 0 untouched, duplicate refused",
+    "change gateway and mtu in place; route(8) agrees; stale old refused",
+    "ensure: none, dry run, replace of a route(8) route",
+    "default route guarded",
+    "blackhole and reject",
+    "ipv6 via link-local and global gateways",
+    "ipv4 via ipv6 gateway",
+    "direct interface route",
+    "multipath read, writes refused",
+    "delete, stale refused, absent reported",
+    "1000 routes added, listed (1ms), deleted"
+  ],
+  "freebsd-version": [
+    "15.1-RELEASE-p8",
+    "15.1-RELEASE-p8"
+  ],
+  "hw.machine_arch": "amd64",
+  "kern.osreldate": "1501000",
+  "kern.osrelease": "15.1-RELEASE-p8",
+  "scale": {
+    "add_ms": 311,
+    "list_us": 669,
+    "routes": 1000
+  }
+}
