@@ -32,8 +32,7 @@ type prepared struct {
 	route Route // the request, normalized
 }
 
-// prepare validates a route to write and resolves its interfaces. A
-// route has one path here: multipath writes are not supported (yet).
+// prepare validates a route to write and resolves its interfaces.
 func (c *Client) prepare(ctx context.Context, r Route) (prepared, []iface, error) {
 	p, err := c.ready(ctx)
 	if err != nil {
@@ -69,12 +68,10 @@ func (c *Client) prepare(ctx context.Context, r Route) (prepared, []iface, error
 		w.MTU = *r.MTU
 	}
 	switch {
-	case len(r.NextHops) > 1:
-		return prepared{}, nil, fmt.Errorf("%w: writing multipath routes (%d next hops)", ErrUnsupported, len(r.NextHops))
 	case r.Type != TypeUnicast:
 		// The kernel sends blackhole and reject routes to the loopback
 		// interface itself (nhop_set_blackhole).
-		if len(r.NextHops) == 1 && (r.NextHops[0].Gateway.IsValid() || r.NextHops[0].Interface != "") {
+		if len(r.NextHops) > 1 || len(r.NextHops) == 1 && (r.NextHops[0].Gateway.IsValid() || r.NextHops[0].Interface != "") {
 			return prepared{}, nil, fmt.Errorf("%w: a %s route takes no gateway or interface", ErrInvalid, r.Type)
 		}
 		if r.DestinationZone != "" {
@@ -83,35 +80,90 @@ func (c *Client) prepare(ctx context.Context, r Route) (prepared, []iface, error
 		r.NextHops = nil
 	case len(r.NextHops) == 0:
 		return prepared{}, nil, fmt.Errorf("%w: a unicast route needs a gateway or an interface", ErrInvalid)
-	default:
-		nh := r.NextHops[0]
-		idx, err := c.checkNextHop(p, r, nh, ifs)
+	case len(r.NextHops) == 1:
+		nh, idx, err := c.normHop(p, r, r.NextHops[0], ifs, false)
 		if err != nil {
 			return prepared{}, nil, err
 		}
-		w.Gateway, w.IfIndex = nh.Gateway.Unmap().WithZone(""), idx
-		r.NextHops[0].InterfaceIndex = idx
-		if idx != 0 {
-			r.NextHops[0].Interface = ifName(ifs, idx)
-		}
-		// Compare gateways as reads report them: unmapped, with the
-		// interface's name as zone when link-local.
-		gw := nh.Gateway.Unmap()
-		if gw.IsValid() && needsZone(gw) {
-			gw = gw.WithZone(ifName(ifs, idx))
-		}
-		r.NextHops[0].Gateway = gw
+		r.NextHops[0] = nh
+		w.Gateway, w.IfIndex = nh.Gateway.WithZone(""), idx
 		if zone != 0 && idx != zone {
 			return prepared{}, nil, fmt.Errorf("%w: destination zone %s differs from the interface %s", ErrInvalid, r.DestinationZone, ifName(ifs, idx))
 		}
 		if zone != 0 && idx == 0 {
 			w.IfIndex = zone
 		}
+	default:
+		if err := c.prepareGroup(p, &r, &w, ifs); err != nil {
+			return prepared{}, nil, err
+		}
 	}
 	return prepared{key: r.Key(), zone: zone, w: w, route: r}, ifs, nil
 }
 
-func (c *Client) checkNextHop(p probe, r Route, nh NextHop, ifs []iface) (uint32, error) {
+// normHop validates one next hop and returns it as reads report it:
+// interface resolved, gateway unmapped, a link-local gateway zoned with
+// its interface's name, weight 1 when unset.
+func (c *Client) normHop(p probe, r Route, nh NextHop, ifs []iface, multi bool) (NextHop, uint32, error) {
+	idx, err := c.checkNextHop(p, r, nh, ifs, multi)
+	if err != nil {
+		return NextHop{}, 0, err
+	}
+	out := NextHop{Gateway: nh.Gateway.Unmap(), InterfaceIndex: idx, Weight: nh.Weight}
+	if idx != 0 {
+		out.Interface = ifName(ifs, idx)
+	}
+	if out.Gateway.IsValid() && needsZone(out.Gateway) {
+		out.Gateway = out.Gateway.WithZone(ifName(ifs, idx))
+	}
+	if out.Weight == 0 {
+		out.Weight = 1
+	}
+	return out, idx, nil
+}
+
+// maxPaths bounds a multipath write (the kernel's own limit may be
+// lower and is reported as its error).
+const maxPaths = 64
+
+// prepareGroup validates a multipath route: unicast, every path a
+// distinct gateway, weights 1-255, no MTU (the kernel sets no metrics
+// on group members).
+func (c *Client) prepareGroup(p probe, r *Route, w *abi.Write, ifs []iface) error {
+	switch {
+	case !p.multipath:
+		return fmt.Errorf("%w: %d next hops, but the kernel has no multipath (ROUTE_MPATH, net.route.multipath)", ErrUnsupported, len(r.NextHops))
+	case len(r.NextHops) > maxPaths:
+		return fmt.Errorf("%w: %d next hops (at most %d)", ErrInvalid, len(r.NextHops), maxPaths)
+	case r.MTU != nil:
+		return fmt.Errorf("%w: an MTU on a multipath route", ErrUnsupported)
+	case r.DestinationZone != "":
+		return fmt.Errorf("%w: a multipath route to a link-local destination", ErrUnsupported)
+	}
+	seen := map[string]bool{}
+	for i, nh := range r.NextHops {
+		if !nh.Gateway.IsValid() {
+			return fmt.Errorf("%w: next hop %d: every path of a multipath route needs a gateway", ErrInvalid, i)
+		}
+		if nh.Weight > 255 {
+			return fmt.Errorf("%w: next hop %d: weight %d (1-255)", ErrInvalid, i, nh.Weight)
+		}
+		n, idx, err := c.normHop(p, *r, nh, ifs, true)
+		if err != nil {
+			return fmt.Errorf("next hop %d: %w", i, err)
+		}
+		id := n.Gateway.String() + "/" + n.Interface
+		if seen[id] {
+			return fmt.Errorf("%w: next hop %s given twice", ErrInvalid, addrString(n.Gateway))
+		}
+		seen[id] = true
+		r.NextHops[i] = n
+		w.Paths = append(w.Paths, abi.Path{Gateway: n.Gateway.WithZone(""), IfIndex: idx, Weight: uint8(n.Weight)})
+	}
+	return nil
+}
+
+func (c *Client) checkNextHop(p probe, r Route, nh NextHop, ifs []iface, multi bool) (uint32, error) {
 	var idx uint32
 	if nh.Interface != "" {
 		i, ok := findIface(ifs, nh.Interface)
@@ -123,7 +175,7 @@ func (c *Client) checkNextHop(p probe, r Route, nh NextHop, ifs []iface) (uint32
 	if nh.InterfaceIndex != 0 && idx != 0 && nh.InterfaceIndex != idx {
 		return 0, fmt.Errorf("%w: interface %s is index %d, not %d", ErrInvalid, nh.Interface, idx, nh.InterfaceIndex)
 	}
-	if nh.Weight > 1 {
+	if nh.Weight > 1 && !multi {
 		return 0, fmt.Errorf("%w: a weight on a single-path route", ErrInvalid)
 	}
 	gw := nh.Gateway
@@ -178,17 +230,46 @@ func differences(want, got Route) []string {
 	if want.Type != TypeUnicast || got.Type != TypeUnicast {
 		return d
 	}
-	if len(got.NextHops) != 1 || got.Multipath {
-		return append(d, fmt.Sprintf("next hops %d -> 1", len(got.NextHops)))
+	if len(want.NextHops) == 1 {
+		if len(got.NextHops) != 1 || got.Multipath {
+			return append(d, fmt.Sprintf("next hops %d -> 1", len(got.NextHops)))
+		}
+		return append(d, hopDifferences(want.NextHops[0], got.NextHops[0], false)...)
 	}
-	w, g := want.NextHops[0], got.NextHops[0]
+	if len(got.NextHops) != len(want.NextHops) {
+		return append(d, fmt.Sprintf("next hops %d -> %d", len(got.NextHops), len(want.NextHops)))
+	}
+	// The kernel keeps a group in its own order: compare sorted.
+	ws, gs := sortedHops(want.NextHops), sortedHops(got.NextHops)
+	for i := range ws {
+		d = append(d, hopDifferences(ws[i], gs[i], true)...)
+	}
+	return d
+}
+
+func hopDifferences(w, g NextHop, weights bool) []string {
+	var d []string
 	if w.Gateway != g.Gateway {
 		d = append(d, fmt.Sprintf("gateway %s -> %s", addrString(g.Gateway), addrString(w.Gateway)))
 	}
 	if w.InterfaceIndex != 0 && w.InterfaceIndex != g.InterfaceIndex {
 		d = append(d, fmt.Sprintf("interface %s -> %s", g.Interface, w.Interface))
 	}
+	if weights && max(w.Weight, 1) != max(g.Weight, 1) {
+		d = append(d, fmt.Sprintf("weight of %s %d -> %d", addrString(w.Gateway), max(g.Weight, 1), max(w.Weight, 1)))
+	}
 	return d
+}
+
+func sortedHops(hs []NextHop) []NextHop {
+	out := slices.Clone(hs)
+	slices.SortFunc(out, func(a, b NextHop) int {
+		if c := a.Gateway.Compare(b.Gateway); c != 0 {
+			return c
+		}
+		return int(a.InterfaceIndex) - int(b.InterfaceIndex)
+	})
+	return out
 }
 
 func mtuString(m *uint32) string {
@@ -321,15 +402,13 @@ func normalize(r Route) Route {
 }
 
 // guard refuses changes to pinned routes, default routes without
-// permission, and multipath groups.
+// permission, and routes of another origin unless foreignOK.
 func (c *Client) guard(cur Route, allowDefault, foreignOK bool) error {
 	switch {
 	case cur.Flags&FlagPinned != 0:
 		return fmt.Errorf("%w: %s is an interface route (pinned); change the interface's address instead", ErrConflict, cur.Key())
 	case cur.IsDefault() && !allowDefault:
 		return fmt.Errorf("%w: %s is a default route; set AllowDefault to change it", ErrConflict, cur.Key())
-	case cur.Multipath && len(cur.NextHops) > 1:
-		return fmt.Errorf("%w: %s has %d next hops; changing multipath routes is not supported", ErrUnsupported, cur.Key(), len(cur.NextHops))
 	case !foreignOK && cur.Origin != OriginStatic:
 		return fmt.Errorf("%w: %s was installed by %s, not as a static route; set ReplaceForeign", ErrConflict, cur.Key(), cur.Origin)
 	}

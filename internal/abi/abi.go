@@ -417,13 +417,24 @@ type Write struct {
 	IfIndex uint32 // required for a link-local gateway and a direct route
 	MTU     uint32
 	Weight  uint32
+	// Paths makes a multipath group (RTA_MULTIPATH), in place of
+	// Gateway and IfIndex. Each path needs a gateway; weights are 1-255
+	// (rtnh_hops).
+	Paths []Path
+}
+
+// Path is one next hop of a multipath write.
+type Path struct {
+	Gateway netip.Addr
+	IfIndex uint32
+	Weight  uint8
 }
 
 // RTFlagsFor are the flags route(8) sends for such a route: up, static,
 // and gateway, host, blackhole or reject as they apply.
 func RTFlagsFor(w Write) uint32 {
 	f := uint32(RTFUp | RTFStatic)
-	if w.Gateway.IsValid() {
+	if w.Gateway.IsValid() || len(w.Paths) > 0 {
 		f |= RTFGateway
 	}
 	if w.Dst.IsSingleIP() {
@@ -454,6 +465,9 @@ func EncodeNew(w Write, nlFlags uint16) netlink.Message {
 	if w.IfIndex != 0 {
 		b.AddUint32(RTAOif, w.IfIndex)
 	}
+	if len(w.Paths) > 0 {
+		b.Add(RTAMultipath, encodeMultipath(w.Dst.Addr().Is4(), w.Paths))
+	}
 	b.AddUint32(RTARTFlags, RTFlagsFor(w))
 	if w.MTU != 0 {
 		b.Begin(RTAMetrics)
@@ -465,6 +479,27 @@ func EncodeNew(w Write, nlFlags uint16) netlink.Message {
 	}
 	d, _ := b.Bytes()
 	return netlink.Message{Header: netlink.Header{Type: RTMNewRoute, Flags: nlFlags}, Data: d}
+}
+
+// encodeMultipath lays out struct rtnexthop entries, each followed by
+// its gateway attribute, as the kernel's mpath_parser reads them.
+func encodeMultipath(v4 bool, paths []Path) []byte {
+	var out []byte
+	for _, p := range paths {
+		hdr := make([]byte, RtnexthopLen)
+		hdr[3] = p.Weight
+		binary.NativeEndian.PutUint32(hdr[4:], p.IfIndex)
+		b := netlink.NewBuilder(hdr)
+		if p.Gateway.Is4() == v4 {
+			b.Add(RTAGateway, addrBytes(p.Gateway.WithZone("")))
+		} else {
+			b.Add(RTAVia, append([]byte{AFInet6}, addrBytes(p.Gateway.WithZone(""))...))
+		}
+		e, _ := b.Bytes()
+		binary.NativeEndian.PutUint16(e, uint16(len(e)))
+		out = append(out, e...)
+	}
+	return out
 }
 
 // EncodeDel is an RTM_DELROUTE of dst in table; a gateway or interface

@@ -385,7 +385,7 @@ func TestNativeLive(t *testing.T) {
 	}
 	ok("direct interface route")
 
-	// Multipath groups made by route(8) are read whole, never changed.
+	// Multipath groups made by route(8) are read whole.
 	if caps.Multipath {
 		for _, h := range []string{"192.0.2.2", "192.0.2.3"} {
 			if out, err := exec.Command("route", "-q", "add", "-fib", "0", "-net", "10.80.0.0/16", h).CombinedOutput(); err != nil {
@@ -396,13 +396,13 @@ func TestNativeLive(t *testing.T) {
 		if err != nil || !mp.Multipath || len(mp.NextHops) != 2 {
 			t.Errorf("multipath: %+v %v", mp, err)
 		}
-		if err := c.Delete(ctx, mp, WriteOptions{}); !errors.Is(err, ErrUnsupported) {
+		if err := c.Delete(ctx, mp, WriteOptions{}); err != nil {
 			t.Errorf("delete multipath: %v", err)
 		}
-		if _, err := c.Ensure(ctx, Route{Destination: mp.Destination, NextHops: []NextHop{{Gateway: gw}}}, EnsureOptions{}); !errors.Is(err, ErrUnsupported) {
-			t.Errorf("ensure over multipath: %v", err)
+		if n := len(slices.DeleteFunc(osDestinations(t, 0), func(d string) bool { return d != "10.80.0.0/16" })); n != 0 {
+			t.Errorf("netstat still lists %d paths of 10.80.0.0/16", n)
 		}
-		ok("multipath read, writes refused")
+		ok("multipath group made by route(8) read whole and deleted whole")
 	}
 
 	// Delete: stale refused, then gone.

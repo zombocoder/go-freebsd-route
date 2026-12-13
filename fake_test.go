@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"slices"
 	"sync"
 	"syscall"
 
@@ -24,6 +25,10 @@ type fakeKernel struct {
 	// Fault injection.
 	lostReply bool  // apply a write, then fail as if the reply was lost
 	writeErr  error // fail a write before applying it
+
+	subs    []*fakeSub
+	subCap  int // notification buffer per listener (default 64)
+	dropped int // notifications lost to full buffers
 }
 
 func kerr(e syscall.Errno) error { return &netlink.Error{Errno: e} }
@@ -158,6 +163,22 @@ func (k *fakeKernel) newRoute(_ context.Context, w abi.Write, flags uint16) erro
 		nh.RTFlags = nr.RTFlags
 	}
 	nr.NextHops = []abi.NextHop{nh}
+	if len(w.Paths) > 0 {
+		if !k.p.multipath {
+			return kerr(syscall.ENOTSUP)
+		}
+		nr.Multipath = true
+		nr.NextHops = nil
+		for _, p := range w.Paths {
+			oif := p.IfIndex
+			if oif == 0 {
+				oif = 2
+			}
+			nr.NextHops = append(nr.NextHops, abi.NextHop{Gateway: p.Gateway, IfIndex: oif, Weight: uint32(max(p.Weight, 1)), RTFlags: nr.RTFlags})
+		}
+		// The kernel keeps its own order.
+		slices.Reverse(nr.NextHops)
+	}
 	t := k.tables[w.Table]
 	for i, r := range t {
 		if !same(r, w.Dst, w.IfIndex) {
@@ -171,7 +192,7 @@ func (k *fakeKernel) newRoute(_ context.Context, w abi.Write, flags uint16) erro
 				return kerr(syscall.EEXIST)
 			}
 			t[i] = nr
-			return k.applied()
+			return k.applied(nr, false)
 		}
 		return kerr(syscall.EEXIST)
 	}
@@ -179,11 +200,13 @@ func (k *fakeKernel) newRoute(_ context.Context, w abi.Write, flags uint16) erro
 		return kerr(syscall.ESRCH)
 	}
 	k.tables[w.Table] = append(t, nr)
-	return k.applied()
+	return k.applied(nr, false)
 }
 
-func (k *fakeKernel) applied() error {
+func (k *fakeKernel) applied(r abi.Route, del bool) error {
 	k.writes++
+	// The notification describes one path, as the kernel's does.
+	k.notifyLocked(notification{route: selectPath(r), del: del})
 	if k.lostReply {
 		return errors.New("netlink: receive: i/o timeout")
 	}
@@ -208,7 +231,7 @@ func (k *fakeKernel) delRoute(_ context.Context, dst netip.Prefix, fib uint32, g
 			return kerr(syscall.EADDRINUSE)
 		}
 		k.tables[fib] = append(t[:i:i], t[i+1:]...)
-		return k.applied()
+		return k.applied(r, true)
 	}
 	return kerr(syscall.ESRCH)
 }
@@ -220,3 +243,80 @@ func (k *fakeKernel) interfaces() ([]iface, error) {
 }
 
 func (k *fakeKernel) close() error { return nil }
+
+type fakeSub struct {
+	ch   chan notification
+	done chan struct{}
+	once sync.Once
+}
+
+func (k *fakeKernel) listen(groups []uint32, rcvbuf int) (eventSource, error) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	n := k.subCap
+	if n == 0 {
+		n = 64
+	}
+	s := &fakeSub{ch: make(chan notification, n), done: make(chan struct{})}
+	k.subs = append(k.subs, s)
+	return s, nil
+}
+
+// notifyLocked sends n to every listener, dropping it silently where
+// the buffer is full (nl_send).
+func (k *fakeKernel) notifyLocked(n notification) {
+	for _, s := range k.subs {
+		select {
+		case <-s.done:
+		case s.ch <- n:
+		default:
+			k.dropped++
+		}
+	}
+}
+
+func (k *fakeKernel) notify(n notification) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.notifyLocked(n)
+}
+
+func (s *fakeSub) receive(ctx context.Context) ([]notification, error) {
+	var out []notification
+	select {
+	case n := <-s.ch:
+		out = append(out, n)
+	case <-s.done:
+		return nil, netlink.ErrClosed
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	for range 31 {
+		select {
+		case n := <-s.ch:
+			out = append(out, n)
+		default:
+			return out, nil
+		}
+	}
+	return out, nil
+}
+
+func (s *fakeSub) close() error {
+	s.once.Do(func() { close(s.done) })
+	return nil
+}
+
+func (k *fakeKernel) openListeners() int {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	n := 0
+	for _, s := range k.subs {
+		select {
+		case <-s.done:
+		default:
+			n++
+		}
+	}
+	return n
+}

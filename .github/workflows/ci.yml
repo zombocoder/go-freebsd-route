@@ -94,4 +94,4 @@ jobs:
             make test-unit
             go run ./cmd/routectl probe || true
             sh scripts/vnet-test.sh /tmp/evidence
-            cat /tmp/evidence/abi.json /tmp/evidence/live.json
+            cat /tmp/evidence/abi.json /tmp/evidence/live.json /tmp/evidence/m2.json

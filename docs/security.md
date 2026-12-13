@@ -2,6 +2,8 @@
 
 ## Threat model
 
+- **Plans** touch only the keys a caller declares, and stop when a key
+  changed after the plan was made.
 - **Callers** are trusted to decide which routes to change, but are
   protected from mistakes: changes to interface routes are refused,
   default routes need `AllowDefault`, routes of another origin need
@@ -24,5 +26,6 @@ uses no cgo.
 ## Not covered
 
 - Routing daemons (bird, frr) that reinstall what this package removes.
-- Notification loss: the kernel drops events silently when a listener's
-  buffer is full (M2 reconciles with dumps).
+- Notification loss is not detectable: the kernel drops events silently
+  when a listener's buffer is full. `Watch` bounds how long a loss goes
+  unseen by its reconciliation interval.

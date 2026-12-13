@@ -23,12 +23,19 @@ route(8): rtnetlink (`NETLINK_ROUTE`, FreeBSD 13.2 and later).
   route only with `ReplaceForeign`.
 - **Lookup is not get.** `Lookup` returns the route the kernel would use
   for an address; `Get` returns exactly one prefix or `ErrNotFound`.
+- **Events you can trust.** `Watch` starts with a snapshot, settles
+  every notification by reading the route again, and reconciles with
+  dumps, because FreeBSD drops notifications silently when a listener
+  falls behind.
+- **Plans for what you own.** `Plan` touches only the keys you manage;
+  `Apply` checks each key again just before changing it and reports
+  exactly what it did.
 - **Link-local done right.** `fe80::/64` exists once per interface: keys
   and gateways carry the interface as zone.
 
-> **Status:** milestone 1 of the [plan](FEATURES.md): read and write of
-> single-path routes, CLI, ABI evidence and live tests on 14.5 and 15.1.
-> Multipath routes are read, not written; events and plans come in M2.
+> **Status:** milestones 1 and 2 of the [plan](FEATURES.md): routes
+> (single-path and multipath), events, plans, CLI; ABI evidence and live
+> tests on 14.5 and 15.1.
 
 ## Requirements
 
@@ -67,6 +74,48 @@ _, err = c.Add(ctx, route.Route{
 _, err = c.Add(ctx, route.Route{Destination: netip.MustParsePrefix("198.51.100.0/24"), Type: route.TypeBlackhole})
 ```
 
+A multipath route is written whole:
+
+```go
+_, err = c.Ensure(ctx, route.Route{
+	Destination: netip.MustParsePrefix("10.80.0.0/16"),
+	NextHops: []route.NextHop{
+		{Gateway: netip.MustParseAddr("192.0.2.1")},
+		{Gateway: netip.MustParseAddr("192.0.2.2"), Weight: 3},
+	},
+}, route.EnsureOptions{})
+```
+
+Events, kept as a map by the reader:
+
+```go
+ch, err := c.Watch(ctx, route.WatchOptions{})
+state := map[route.Key]route.Route{}
+for ev := range ch {
+	switch ev.Kind {
+	case route.EventResync:
+		clear(state)
+		for _, r := range ev.Snapshot {
+			state[r.Key()] = r
+		}
+	case route.EventAdded, route.EventChanged:
+		state[ev.Key] = *ev.Route
+	case route.EventRemoved:
+		delete(state, ev.Key)
+	}
+}
+```
+
+A managed inventory:
+
+```go
+pl, err := c.Plan(ctx, route.Desired{
+	Routes:  wanted,                // added or replaced
+	Managed: []route.Key{oldKey},   // deleted if present and not wanted
+}, route.PlanOptions{})
+res, err := c.Apply(ctx, pl)       // res.Applied, res.Failed, res.Skipped
+```
+
 Errors wrap sentinels for `errors.Is`: `ErrNotFound`, `ErrConflict`,
 `ErrPermission`, `ErrInvalid`, `ErrUnsupported`, `ErrBusy`, `ErrABI`,
 `ErrIndeterminate`, `ErrClosed`, plus the kernel's errno.
@@ -82,6 +131,9 @@ routectl add 10.20.0.0/16 --gateway 192.0.2.1 --fib 1            # shows the cha
 routectl add 10.20.0.0/16 --gateway 192.0.2.1 --fib 1 --apply    # makes it
 routectl ensure default --gateway 192.0.2.1 --allow-default --apply --json
 routectl delete 10.20.0.0/16 --fib 1 --apply
+routectl monitor --fib 0 --json
+routectl reconcile --file routes.json            # shows the plan
+routectl reconcile --file routes.json --apply    # applies it
 ```
 
 Changes are shown, not made, without `--apply`. Exit codes: 0 success,

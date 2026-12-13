@@ -1,0 +1,46 @@
+{
+  "bench": {
+    "alloc_bytes_per_list": 16296955,
+    "allocs_per_list": 61602,
+    "cpu_us_per_list": 13940,
+    "p50_us": 7767,
+    "p95_us": 8206,
+    "routes": 10000,
+    "runs": 20
+  },
+  "capabilities": {
+    "netlink": true,
+    "fibs": 2,
+    "multipath": true,
+    "ipv4_via_ipv6": true,
+    "families": [
+      "inet",
+      "inet6"
+    ],
+    "osreldate": 1501000
+  },
+  "checks": [
+    "multipath: add with weights, grow, external append seen and undone, shrink, grow, delete whole; netstat agrees",
+    "events for netlink and routing-socket changes",
+    "storm of 2000 changes: converged (2 reconciled events, 2 overflow resyncs)",
+    "plan/apply: add, replace, delete managed; unmanaged untouched; stale plan stopped with exact partial result",
+    "concurrent writers in fib 0 and 1, process fib unchanged",
+    "interface rename reported, old name refused",
+    "cancel closes the event channel",
+    "dump of 10000 routes: p50 7.768ms, p95 8.207ms"
+  ],
+  "freebsd-version": [
+    "15.1-RELEASE-p8",
+    "15.1-RELEASE-p8"
+  ],
+  "hw.machine_arch": "amd64",
+  "kern.osreldate": "1501000",
+  "kern.osrelease": "15.1-RELEASE-p8",
+  "storm": {
+    "changes": 2000,
+    "converged_ms": 23,
+    "events": 12,
+    "overflow_resyncs": 2,
+    "reconciled": 2
+  }
+}

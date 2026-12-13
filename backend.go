@@ -20,7 +20,26 @@ type backend interface {
 	newRoute(ctx context.Context, w abi.Write, nlFlags uint16) error
 	delRoute(ctx context.Context, dst netip.Prefix, fib uint32, gw netip.Addr, ifIndex uint32) error
 	interfaces() ([]iface, error)
+	// listen opens a separate socket for notifications of the given
+	// groups (RTNLGRP_*), with a receive buffer of rcvbuf bytes.
+	listen(groups []uint32, rcvbuf int) (eventSource, error)
 	close() error
+}
+
+// eventSource delivers notifications.
+type eventSource interface {
+	receive(ctx context.Context) ([]notification, error)
+	close() error
+}
+
+// notification is one kernel announcement: a route added, changed or
+// removed, an interface change, or a message that did not decode.
+type notification struct {
+	del       bool
+	route     abi.Route
+	seq       uint32
+	link      bool
+	malformed bool
 }
 
 // probe is what the kernel offers.

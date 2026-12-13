@@ -20,6 +20,9 @@ func TestUsage(t *testing.T) {
 			{"get", "10.0.0.0/33"},
 			{"list", "--family", "ipx"},
 			{"list", "extra"},
+			{"reconcile"},
+			{"reconcile", "--file", "/nonexistent/routes.json"},
+			{"monitor", "extra"},
 		},
 		0: {{"help"}},
 	}

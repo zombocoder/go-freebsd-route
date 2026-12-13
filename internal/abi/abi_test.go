@@ -195,3 +195,37 @@ func FuzzDecode(f *testing.F) {
 		}
 	})
 }
+
+func TestEncodeMultipath(t *testing.T) {
+	w := Write{Dst: netip.MustParsePrefix("10.80.0.0/16"), Table: 1, Type: RTNUnicast, Paths: []Path{
+		{Gateway: netip.MustParseAddr("192.0.2.2"), Weight: 1},
+		{Gateway: netip.MustParseAddr("192.0.2.3"), IfIndex: 4, Weight: 3},
+		{Gateway: netip.MustParseAddr("2001:db8::2"), Weight: 255},
+	}}
+	m := EncodeNew(w, netlink.FlagReplace)
+	attrs, err := netlink.ParseAttrs(m.Data[RtmsgLen:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := netlink.Find(attrs, RTAGateway); ok {
+		t.Error("a group write has no top-level gateway")
+	}
+	if f, _ := netlink.Find(attrs, RTARTFlags); true {
+		if v, _ := f.Uint32(); v != RTFUp|RTFStatic|RTFGateway {
+			t.Errorf("flags %#x", v)
+		}
+	}
+	mp, ok := netlink.Find(attrs, RTAMultipath)
+	if !ok {
+		t.Fatal("no RTA_MULTIPATH")
+	}
+	nhs, err := decodeMultipath(mp.Data, AFInet)
+	if err != nil || len(nhs) != 3 {
+		t.Fatalf("%v %v", nhs, err)
+	}
+	for i, p := range w.Paths {
+		if nhs[i].Gateway != p.Gateway || nhs[i].IfIndex != p.IfIndex || nhs[i].Weight != uint32(p.Weight) {
+			t.Errorf("path %d: %+v, want %+v", i, nhs[i], p)
+		}
+	}
+}

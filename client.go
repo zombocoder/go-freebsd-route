@@ -365,10 +365,12 @@ func (c *Client) getExact(ctx context.Context, k Key, idx uint32, ifs []iface) (
 		}
 		return Route{}, err
 	}
-	if c.mpath.Load() {
+	if c.mpath.Load() && len(r.NextHops) == 1 && r.NextHops[0].Gateway.IsValid() {
 		// The kernel answers a get with one path of a multipath group
 		// (handle_rtm_getroute calls nhop_select_func even for an exact
-		// prefix); only a dump shows the whole group.
+		// prefix), with no sign of the group; only a dump shows it.
+		// Every path of a group has a gateway (create_nexthop_one), so
+		// routes without one need no dump.
 		if r, err = c.fromDump(ctx, r, idx); err != nil {
 			return Route{}, err
 		}

@@ -3,6 +3,7 @@ package route
 import (
 	"fmt"
 	"net/netip"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -77,6 +78,25 @@ func (o Origin) String() string {
 // MarshalText encodes the origin as String does.
 func (o Origin) MarshalText() ([]byte, error) { return []byte(o.String()), nil }
 
+// UnmarshalText reads what MarshalText writes, so listed routes can be
+// read back (writes ignore the origin).
+func (o *Origin) UnmarshalText(b []byte) error {
+	s := string(b)
+	for v := range OriginStatic + 1 {
+		if v.String() == s {
+			*o = v
+			return nil
+		}
+	}
+	if n, ok := strings.CutPrefix(s, "proto"); ok {
+		if v, err := strconv.ParseUint(n, 10, 8); err == nil {
+			*o = Origin(v)
+			return nil
+		}
+	}
+	return fmt.Errorf("route: unknown origin %q", s)
+}
+
 // Flags are the kernel's route flags (RTF_*), kept whole, including
 // flags this package has no name for.
 type Flags uint32
@@ -130,6 +150,32 @@ func (f Flags) String() string {
 
 // MarshalText encodes the flags as String does.
 func (f Flags) MarshalText() ([]byte, error) { return []byte(f.String()), nil }
+
+// UnmarshalText reads what MarshalText writes (writes ignore the
+// flags).
+func (f *Flags) UnmarshalText(b []byte) error {
+	s, rest, _ := strings.Cut(string(b), "+")
+	var v Flags
+	if rest != "" {
+		n, err := strconv.ParseUint(rest, 0, 32)
+		if err != nil {
+			return fmt.Errorf("route: flags %q: %w", b, err)
+		}
+		v = Flags(n)
+	}
+next:
+	for _, ch := range s {
+		for _, n := range flagNames {
+			if n.c == string(ch) {
+				v |= n.f
+				continue next
+			}
+		}
+		return fmt.Errorf("route: unknown flag %q in %q", ch, b)
+	}
+	*f = v
+	return nil
+}
 
 // NextHop is one path of a route.
 type NextHop struct {

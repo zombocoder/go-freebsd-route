@@ -21,7 +21,7 @@
     "ipv6 via link-local and global gateways",
     "ipv4 via ipv6 gateway",
     "direct interface route",
-    "multipath read, writes refused",
+    "multipath group made by route(8) read whole and deleted whole",
     "delete, stale refused, absent reported",
     "1000 routes added, listed (1ms), deleted"
   ],
@@ -33,8 +33,8 @@
   "kern.osreldate": "1501000",
   "kern.osrelease": "15.1-RELEASE-p8",
   "scale": {
-    "add_ms": 311,
-    "list_us": 669,
+    "add_ms": 503,
+    "list_us": 1149,
     "routes": 1000
   }
 }

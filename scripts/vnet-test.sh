@@ -41,7 +41,7 @@ jails=$j
 # Two tables, with interface routes in both (set before any address).
 jexec $j sysctl -q net.fibs=2 net.add_addr_allfibs=1
 jexec $j ifconfig lo0 inet 127.0.0.1/8 up
-ep=$(ifconfig epair create); eps=$ep
+ep=$(ifconfig epair create); eps="$ep ${ep%a}b" # the b end too: the a end may be renamed
 ifconfig "$ep" vnet $j
 jexec $j ifconfig "$ep" inet 192.0.2.1/24 up
 jexec $j ifconfig "$ep" inet6 -ifdisabled auto_linklocal
@@ -50,6 +50,8 @@ sleep 2 # DAD
 
 jexec $j env ROUTE_LIVE=1 ROUTE_IF="$ep" ROUTE_EVIDENCE_DIR="$work" \
 	"$work/route.test" -test.run '^TestNative(ReadOnly|Live)$' -test.v -test.count=1
+jexec $j env ROUTE_LIVE=1 ROUTE_IF="$ep" ROUTE_EVIDENCE_DIR="$work" \
+	"$work/route.test" -test.run '^TestNativeM2$' -test.v -test.count=1
 jexec -U nobody $j env ROUTE_UNPRIV=1 \
 	"$work/route.test" -test.run '^TestNativeUnprivileged$' -test.v -test.count=1
 
@@ -66,10 +68,31 @@ jexec $j "$work/routectl" delete 10.55.0.0/16 --fib 1 --apply
 rc=0; jexec $j "$work/routectl" get 10.55.0.0/16 --fib 1 >/dev/null 2>&1 || rc=$?
 [ "$rc" = 1 ] || { echo "vnet-test: get after delete exited $rc" >&2; exit 1; }
 
+# reconcile: a plan without --apply, then the change.
+cat > "$work/routes.json" <<'JSON'
+{"routes": [{"fib": 1, "destination": "10.56.0.0/16", "type": "unicast", "next_hops": [{"gateway": "192.0.2.2"}]}],
+ "managed": [{"fib": 1, "destination": "10.57.0.0/16"}]}
+JSON
+jexec $j "$work/routectl" reconcile --file "$work/routes.json"
+if jexec $j route -n get -fib 1 10.56.0.0/16 2>/dev/null | grep -q 'destination: 10.56.0.0'; then
+	echo "vnet-test: reconcile without --apply changed the table" >&2; exit 1
+fi
+jexec $j "$work/routectl" reconcile --file "$work/routes.json" --apply
+jexec $j route -n get -fib 1 10.56.0.0/16 | grep -q 'gateway: 192.0.2.2'
+
+# monitor: an event for a change, exit 0 on SIGTERM.
+jexec $j timeout --preserve-status 3 "$work/routectl" monitor --fib 1 --json > "$work/monitor.out" &
+mon=$!
+sleep 1
+jexec $j route -q delete -fib 1 -net 10.56.0.0/16
+rc=0; wait $mon || rc=$?
+[ "$rc" = 0 ] || { echo "vnet-test: monitor exited $rc" >&2; exit 1; }
+grep -q '"kind":"removed"' "$work/monitor.out" || { echo "vnet-test: monitor saw no removal" >&2; cat "$work/monitor.out" >&2; exit 1; }
+
 [ "$(sysctl -n net.fibs net.add_addr_allfibs)" = "$hostfibs" ] || { echo "vnet-test: host net.fibs or net.add_addr_allfibs changed" >&2; exit 1; }
 
 if [ -n "$evidence" ]; then
 	mkdir -p "$evidence"
-	cp "$work/abi.json" "$work/live.json" "$evidence/"
+	cp "$work/abi.json" "$work/live.json" "$work/m2.json" "$evidence/"
 fi
 echo "vnet-test: PASS"

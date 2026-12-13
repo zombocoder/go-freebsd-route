@@ -6,6 +6,38 @@ the project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `Watch`: route events on a separate socket, starting with a snapshot.
+  Notifications are settled by reading the route again (a multipath
+  notification names one path); large batches by one dump of the
+  tables they touch. Periodic reconciliation catches notifications the
+  kernel dropped (FreeBSD drops them silently when a listener's buffer
+  is full); a reader that falls behind gets a resync with the whole
+  state. Interface renames are reported.
+- `Plan` and `Apply` over an explicitly managed inventory: deterministic
+  order (adds and replaces before deletes), the key read again before
+  each operation, stop at the first failure with exactly what was
+  applied, failed and skipped.
+- Multipath writes: a group is added, replaced or deleted whole
+  (`RTA_MULTIPATH`, weights 1-255), each path with a gateway.
+- `routectl monitor` and `routectl reconcile --file` (changes only with
+  `--apply`).
+- `Origin` and `Flags` read back from JSON, so listed routes can be fed
+  to `reconcile`.
+- Live tests: multipath compared with netstat(1), events for netlink and
+  routing-socket changes, a notification storm against a 4 KiB buffer,
+  stale plans, concurrent writers in two FIBs, interface renames, and a
+  10k-route dump benchmark.
+
+### Changed
+
+- `Get` of a gateway route reads the whole entry from a dump when the
+  kernel can hold multipath groups: the kernel's get answers with one
+  path of a group.
+- Multipath groups are no longer refused by `Change`, `Delete` and
+  `Ensure`.
+
 ## [0.1.0] - 2026-12-13
 
 First release. Supports FreeBSD 14.5 and 15.1 over rtnetlink (other

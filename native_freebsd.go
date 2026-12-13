@@ -147,3 +147,37 @@ func (b *nativeBackend) close() error {
 	}
 	return err
 }
+
+func (b *nativeBackend) listen(groups []uint32, rcvbuf int) (eventSource, error) {
+	l, err := netlink.Listen(netlink.ProtoRoute, rcvbuf, groups...)
+	if err != nil {
+		return nil, err
+	}
+	return nativeEvents{l}, nil
+}
+
+type nativeEvents struct{ l *netlink.Listener }
+
+func (e nativeEvents) receive(ctx context.Context) ([]notification, error) {
+	msgs, err := e.l.Receive(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]notification, 0, len(msgs))
+	for _, m := range msgs {
+		switch m.Header.Type {
+		case abi.RTMNewRoute, abi.RTMDelRoute:
+			r, err := abi.DecodeRoute(m.Data)
+			if err != nil {
+				out = append(out, notification{malformed: true})
+				continue
+			}
+			out = append(out, notification{del: m.Header.Type == abi.RTMDelRoute, route: r, seq: m.Header.Seq})
+		case abi.RTMNewLink, abi.RTMDelLink:
+			out = append(out, notification{link: true})
+		}
+	}
+	return out, nil
+}
+
+func (e nativeEvents) close() error { return e.l.Close() }
