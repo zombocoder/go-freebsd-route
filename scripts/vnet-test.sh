@@ -18,7 +18,7 @@ id=$$
 work=$(mktemp -d /tmp/goroute.XXXXXX)
 eps=
 jails=
-hostfibs=$(sysctl -n net.fibs)
+hostfibs=$(sysctl -n net.fibs net.add_addr_allfibs)
 
 cleanup() {
 	for j in $jails; do jail -r "$j" >/dev/null 2>&1 || true; done
@@ -38,8 +38,9 @@ chmod 755 "$work" "$work/route.test" "$work/routectl"
 j=goroute$id
 jail -c name=$j vnet persist path=/ host.hostname=$j
 jails=$j
-jexec $j ifconfig lo0 up
-jexec $j sysctl -q net.fibs=2
+# Two tables, with interface routes in both (set before any address).
+jexec $j sysctl -q net.fibs=2 net.add_addr_allfibs=1
+jexec $j ifconfig lo0 inet 127.0.0.1/8 up
 ep=$(ifconfig epair create); eps=$ep
 ifconfig "$ep" vnet $j
 jexec $j ifconfig "$ep" inet 192.0.2.1/24 up
@@ -65,7 +66,7 @@ jexec $j "$work/routectl" delete 10.55.0.0/16 --fib 1 --apply
 rc=0; jexec $j "$work/routectl" get 10.55.0.0/16 --fib 1 >/dev/null 2>&1 || rc=$?
 [ "$rc" = 1 ] || { echo "vnet-test: get after delete exited $rc" >&2; exit 1; }
 
-[ "$(sysctl -n net.fibs)" = "$hostfibs" ] || { echo "vnet-test: host net.fibs changed" >&2; exit 1; }
+[ "$(sysctl -n net.fibs net.add_addr_allfibs)" = "$hostfibs" ] || { echo "vnet-test: host net.fibs or net.add_addr_allfibs changed" >&2; exit 1; }
 
 if [ -n "$evidence" ]; then
 	mkdir -p "$evidence"

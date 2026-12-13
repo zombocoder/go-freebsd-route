@@ -118,27 +118,43 @@ func osDestinations(t *testing.T, fib uint32) []string {
 	if err != nil {
 		t.Fatalf("netstat: %v", err)
 	}
-	var doc struct {
-		Stats struct {
-			Table struct {
-				Families []struct {
-					Family  string `json:"address-family"`
-					Entries []struct {
-						Destination string `json:"destination"`
-					} `json:"rt-entry"`
-				} `json:"rt-family"`
-			} `json:"route-table"`
-		} `json:"statistics"`
-	}
+	var doc any
 	if err := json.Unmarshal(out, &doc); err != nil {
 		t.Fatalf("netstat json: %v\n%s", err, out)
 	}
+	// Find the "rt-family" list wherever libxo puts it.
 	var dsts []string
-	for _, f := range doc.Stats.Table.Families {
-		v6 := strings.Contains(f.Family, "6")
-		for _, e := range f.Entries {
-			dsts = append(dsts, normDest(e.Destination, v6))
+	var walk func(v any)
+	walk = func(v any) {
+		switch x := v.(type) {
+		case map[string]any:
+			for k, c := range x {
+				if k != "rt-family" {
+					walk(c)
+					continue
+				}
+				fams, _ := c.([]any)
+				for _, f := range fams {
+					fm, _ := f.(map[string]any)
+					fam, _ := fm["address-family"].(string)
+					entries, _ := fm["rt-entry"].([]any)
+					for _, e := range entries {
+						em, _ := e.(map[string]any)
+						if d, ok := em["destination"].(string); ok {
+							dsts = append(dsts, normDest(d, strings.Contains(fam, "6")))
+						}
+					}
+				}
+			}
+		case []any:
+			for _, c := range x {
+				walk(c)
+			}
 		}
+	}
+	walk(doc)
+	if len(dsts) == 0 {
+		t.Fatalf("no routes in netstat's JSON:\n%s", out)
 	}
 	slices.Sort(dsts)
 	return dsts
@@ -223,8 +239,8 @@ func TestNativeLive(t *testing.T) {
 	if err != nil || conn.Destination.String() != "192.0.2.0/24" || conn.NextHops[0].Interface != ifn || conn.Flags&FlagPinned == 0 {
 		t.Fatalf("lookup connected: %+v %v", conn, err)
 	}
-	if _, err := c.Lookup(ctx, netip.MustParseAddr("192.0.2.77"), 1); !errors.Is(err, ErrNotFound) {
-		t.Errorf("fib 1 has no connected route: %v", err)
+	if _, err := c.Lookup(ctx, netip.MustParseAddr("10.20.0.1"), 1); !errors.Is(err, ErrNotFound) {
+		t.Errorf("fib 1 has no route to 10.20.0.1 yet: %v", err)
 	}
 	if err := c.Delete(ctx, conn, WriteOptions{AllowDefault: true}); !errors.Is(err, ErrConflict) {
 		t.Errorf("deleting the connected route: %v", err)
@@ -336,11 +352,9 @@ func TestNativeLive(t *testing.T) {
 	if g, _ := osRouteGet(0, "2001:db8:1::/48"); !strings.HasPrefix(g.Gateway, "fe80::2") || g.Interface != ifn {
 		t.Errorf("route get link-local gateway: %+v", g)
 	}
-	g6, err := c.Add(ctx, Route{FIB: 1, Destination: netip.MustParsePrefix("2001:db8:2::/48"), NextHops: []NextHop{{Gateway: netip.MustParseAddr("2001:db8::2")}}})
-	if !errors.Is(err, ErrNotFound) && !errors.Is(err, ErrInvalid) {
-		// fib 1 has no connected route to 2001:db8::/64: the kernel
-		// cannot resolve the gateway.
-		t.Errorf("unreachable gateway in fib 1: %+v %v", g6, err)
+	// A gateway no interface reaches is refused by the kernel.
+	if _, err := c.Add(ctx, Route{FIB: 0, Destination: netip.MustParsePrefix("2001:db8:3::/48"), NextHops: []NextHop{{Gateway: netip.MustParseAddr("2001:db8:ffff::2")}}}); !errors.Is(err, ErrNotFound) && !errors.Is(err, ErrInvalid) {
+		t.Errorf("unreachable gateway: %v", err)
 	}
 	if _, err := c.Add(ctx, Route{FIB: 0, Destination: netip.MustParsePrefix("2001:db8:2::/48"), NextHops: []NextHop{{Gateway: netip.MustParseAddr("2001:db8::2")}}}); err != nil {
 		t.Errorf("global v6 gateway: %v", err)
