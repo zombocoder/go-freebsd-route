@@ -2,7 +2,7 @@
 
 | Release | Status | Evidence |
 |---|---|---|
-| FreeBSD 15.1 amd64 | live-tested in CI | `tests/results/15.1/amd64/` |
+| FreeBSD 15.1 amd64 | live-tested in CI and on a test host (15.1-RELEASE-p8) | `tests/results/15.1/amd64/` |
 | FreeBSD 14.5 amd64 | live-tested in CI | `tests/results/14.5/amd64/` |
 | arm64 | built and vetted | — |
 | 14.0–14.4, 15.0 | expected to work (same netlink route code) | none |
