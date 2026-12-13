@@ -25,5 +25,5 @@ the milestone.
   15.1.
 - **M2 (done):** events with reconciliation and resync, plan/apply for a
   managed inventory, multipath writes, interface renames, `routectl
-  monitor` and `reconcile`, a 10k-route dump benchmark (p95 about 8 ms on
-  15.1 amd64; `tests/results/*/amd64/m2.json`).
+  monitor` and `reconcile`, a 10k-route dump benchmark (p95 8 ms on 15.1, 16 ms
+  on 14.5 in a CI VM, amd64; `tests/results/*/amd64/m2.json`).
