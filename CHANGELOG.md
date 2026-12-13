@@ -6,6 +6,14 @@ the project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-13
+
+Milestone 2: events, plans and multipath writes. Supports FreeBSD 14.5
+and 15.1 over rtnetlink (other 14.x and 15.x releases are expected to
+work, untested); live-tested on amd64, built for arm64. No API was
+removed; multipath groups that 0.1.0 refused to change are now changed
+whole.
+
 ### Added
 
 - `Watch`: route events on a separate socket, starting with a snapshot.
@@ -72,5 +80,6 @@ single-path routes. Multipath routes are read whole and never changed.
   jail with two FIBs (`scripts/vnet-test.sh`), every change compared with
   route(8) and netstat(1); 1000 routes added, listed and deleted.
 
-[Unreleased]: https://github.com/zombocoder/go-freebsd-route/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/zombocoder/go-freebsd-route/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/zombocoder/go-freebsd-route/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/zombocoder/go-freebsd-route/releases/tag/v0.1.0
