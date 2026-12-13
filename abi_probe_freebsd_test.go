@@ -64,7 +64,7 @@ func TestABIProbe(t *testing.T) {
 		"sizeof.rtnexthop":      abi.RtnexthopLen,
 		"offsetof.rtnh_hops":    3,
 		"offsetof.rtnh_ifindex": 4,
-		"sizeof.rtvia":          2,
+		"sizeof.rtvia":          1, // sa_family_t is one byte
 
 		"AF_NETLINK":             netlink.AFNetlink,
 		"NETLINK_ROUTE":          netlink.ProtoRoute,
