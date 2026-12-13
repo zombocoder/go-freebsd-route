@@ -275,7 +275,8 @@ func TestNativeLive(t *testing.T) {
 
 	// Change: gateway and MTU, in place.
 	n := Route{FIB: 1, Destination: r.Destination, MTU: ptr(uint32(1400)), NextHops: []NextHop{{Gateway: netip.MustParseAddr("192.0.2.3")}}}
-	if _, err := c.Change(ctx, r, n, WriteOptions{}); !errors.Is(err, ErrConflict) {
+	stale := Route{FIB: 1, Destination: r.Destination, NextHops: []NextHop{{Gateway: netip.MustParseAddr("192.0.2.9")}}}
+	if _, err := c.Change(ctx, stale, n, WriteOptions{}); !errors.Is(err, ErrConflict) {
 		t.Errorf("change with a stale old route: %v", err)
 	}
 	got2, err := c.Change(ctx, got, n, WriteOptions{})
