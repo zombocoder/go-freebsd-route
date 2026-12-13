@@ -107,7 +107,7 @@ func (k *fakeKernel) get(_ context.Context, dst netip.Prefix, fib uint32, exact 
 	for i, r := range k.tables[fib] {
 		if exact {
 			if same(r, dst, oif) {
-				return r, nil
+				return selectPath(r), nil
 			}
 			continue
 		}
@@ -121,7 +121,17 @@ func (k *fakeKernel) get(_ context.Context, dst netip.Prefix, fib uint32, exact 
 	if best < 0 {
 		return abi.Route{}, kerr(syscall.ESRCH)
 	}
-	return k.tables[fib][best], nil
+	return selectPath(k.tables[fib][best]), nil
+}
+
+// selectPath: a get reports one path of a multipath group, as the
+// kernel's nhop_select_func does.
+func selectPath(r abi.Route) abi.Route {
+	if r.Multipath {
+		r.Multipath = false
+		r.NextHops = r.NextHops[:1:1]
+	}
+	return r
 }
 
 func (k *fakeKernel) newRoute(_ context.Context, w abi.Write, flags uint16) error {

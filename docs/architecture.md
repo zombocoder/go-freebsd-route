@@ -28,7 +28,11 @@ routectl ──► route.Client ──► backend ──► internal/netlink (so
   time. `net.fibs` is per VNET and can grow at run time.
 - **Get.** Without `RTM_F_PREFIX` the kernel returns the longest match;
   with it and `rtm_dst_len`, the exact prefix. Missing: `ESRCH`. For a
-  multipath route it returns the one path chosen for flow id 0.
+  multipath route both return only the one path chosen for flow id 0
+  (`nhop_select_func` in `handle_rtm_getroute`), so when the kernel can
+  hold multipath groups `Get` reads the whole entry from a dump of its
+  table. A group made while `net.route.multipath` was on and still there
+  after it was turned off is not seen whole.
 - **New.** `NLM_F_CREATE|NLM_F_EXCL`: `EEXIST` if present.
   `NLM_F_REPLACE` without create: `ESRCH` if absent, an atomic change
   otherwise; `EEXIST` for a pinned route. `NLM_F_CREATE|NLM_F_APPEND`

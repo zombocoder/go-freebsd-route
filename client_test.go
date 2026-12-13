@@ -302,3 +302,32 @@ func TestClosed(t *testing.T) {
 		t.Error("second close")
 	}
 }
+
+func TestMultipathRead(t *testing.T) {
+	c, k := setup(t)
+	mp := route4("10.80.0.0/16", 0, "192.0.2.2", 2, abi.RTProtStatic, abiRTFUpGw|abi.RTFStatic)
+	second := mp.NextHops[0]
+	second.Gateway = adr("192.0.2.3")
+	mp.NextHops = append(mp.NextHops, second)
+	mp.Multipath = true
+	k.tables[0] = append(k.tables[0], mp)
+
+	r, err := c.Get(ctx, Key{Destination: pfx("10.80.0.0/16")})
+	if err != nil || !r.Multipath || len(r.NextHops) != 2 {
+		t.Fatalf("get: %+v %v", r, err)
+	}
+	if err := c.Delete(ctx, r, WriteOptions{}); !errors.Is(err, ErrUnsupported) {
+		t.Errorf("delete: %v", err)
+	}
+	if _, err := c.Ensure(ctx, via(0, "10.80.0.0/16", "192.0.2.2"), EnsureOptions{}); !errors.Is(err, ErrUnsupported) {
+		t.Errorf("ensure: %v", err)
+	}
+	if k.writes != 0 {
+		t.Errorf("%d writes", k.writes)
+	}
+	// Without multipath in the kernel, gets are trusted as they are.
+	k.p.multipath = false
+	if r, _ := c.Get(ctx, Key{Destination: pfx("10.80.0.0/16")}); len(r.NextHops) != 1 {
+		t.Errorf("no multipath: %+v", r)
+	}
+}

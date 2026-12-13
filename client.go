@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -28,6 +29,10 @@ type Client struct {
 
 	closeMu sync.RWMutex
 	closed  bool
+
+	// mpath: the kernel can hold multipath groups (last probe), so an
+	// exact get must read the whole entry from a dump.
+	mpath atomic.Bool
 }
 
 // New opens a NETLINK_ROUTE socket and a sysctl client. It changes
@@ -116,6 +121,7 @@ func (c *Client) ready(ctx context.Context) (probe, error) {
 	if err != nil {
 		return p, err
 	}
+	c.mpath.Store(p.multipath)
 	if caps := capsOf(p); caps.Reason != "" {
 		return p, fmt.Errorf("%w: %s", ErrUnsupported, caps.Reason)
 	}
@@ -359,6 +365,14 @@ func (c *Client) getExact(ctx context.Context, k Key, idx uint32, ifs []iface) (
 		}
 		return Route{}, err
 	}
+	if c.mpath.Load() {
+		// The kernel answers a get with one path of a multipath group
+		// (handle_rtm_getroute calls nhop_select_func even for an exact
+		// prefix); only a dump shows the whole group.
+		if r, err = c.fromDump(ctx, r, idx); err != nil {
+			return Route{}, err
+		}
+	}
 	got := fromABI(r, ifs)
 	if got.Destination != k.Destination {
 		// The exact get answered with another prefix: treat as absent
@@ -438,4 +452,23 @@ func fromABI(r abi.Route, ifs []iface) Route {
 		out.DestinationZone = out.NextHops[0].Interface
 	}
 	return out
+}
+
+// fromDump finds the full entry of route r (with zone idx for a
+// link-local prefix) in a dump of its table.
+func (c *Client) fromDump(ctx context.Context, r abi.Route, idx uint32) (abi.Route, error) {
+	rs, err := c.b.dump(ctx, r.Family, r.Table)
+	if err != nil {
+		return abi.Route{}, err
+	}
+	for _, d := range rs {
+		if d.Dst != r.Dst {
+			continue
+		}
+		if idx != 0 && needsZone(d.Dst.Addr()) && (len(d.NextHops) == 0 || d.NextHops[0].IfIndex != idx) {
+			continue
+		}
+		return d, nil
+	}
+	return abi.Route{}, fmt.Errorf("%w: %s left fib %d between the get and the dump", ErrNotFound, r.Dst, r.Table)
 }

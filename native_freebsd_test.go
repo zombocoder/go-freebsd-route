@@ -79,6 +79,15 @@ func osRouteGet(fib uint32, dst string) (routeGet, error) {
 	var g routeGet
 	lines := strings.Split(string(out), "\n")
 	for i, l := range lines {
+		if strings.Contains(l, "recvpipe") && i+1 < len(lines) {
+			hdr, vals := strings.Fields(l), strings.Fields(lines[i+1])
+			for j, h := range hdr {
+				if h == "mtu" && j < len(vals) {
+					g.MTU, _ = strconv.Atoi(vals[j])
+				}
+			}
+			continue
+		}
 		k, v, ok := strings.Cut(strings.TrimSpace(l), ":")
 		if !ok {
 			continue
@@ -97,14 +106,6 @@ func osRouteGet(fib uint32, dst string) (routeGet, error) {
 			g.Flags = v
 		case "fib":
 			g.FIB, _ = strconv.Atoi(v)
-		}
-		if strings.Contains(l, "recvpipe") && i+1 < len(lines) {
-			hdr, vals := strings.Fields(l), strings.Fields(lines[i+1])
-			for j, h := range hdr {
-				if h == "mtu" && j < len(vals) {
-					g.MTU, _ = strconv.Atoi(vals[j])
-				}
-			}
 		}
 	}
 	return g, nil
