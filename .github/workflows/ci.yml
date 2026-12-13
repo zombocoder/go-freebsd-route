@@ -1,0 +1,97 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    # The codecs and the client logic are pure Go and tested here against
+    # an in-memory kernel with rtnetlink's semantics. The race detector
+    # cannot run on FreeBSD without disabling ASLR, so this is where -race
+    # runs.
+    name: Lint and race (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+
+      - name: Check formatting
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "::error::These files are not gofmt-formatted (run 'gofmt -w .'):"
+            echo "$unformatted"
+            exit 1
+          fi
+
+      - name: Check go.mod is tidy
+        run: go mod tidy -diff
+
+      - name: Vet (all targets)
+        run: |
+          go vet ./...
+          GOOS=freebsd GOARCH=amd64 go vet ./...
+          GOOS=freebsd GOARCH=arm64 go vet ./...
+
+      - name: Cross-build without cgo
+        run: |
+          CGO_ENABLED=0 GOOS=freebsd GOARCH=amd64 go build ./...
+          CGO_ENABLED=0 GOOS=freebsd GOARCH=arm64 go build ./...
+
+      - name: Unit tests with the race detector
+        run: go test -count=1 -race ./...
+
+      - name: Fuzz smoke test
+        run: make test-fuzz FUZZTIME=10s
+
+  freebsd:
+    # Runs the ABI probe (the netlink and routing headers against the Go
+    # constants), then the live tests in a disposable VNET jail with its
+    # own two FIBs and an epair, comparing every change with route(8) and
+    # netstat(1). The VM is thrown away afterwards.
+    name: FreeBSD ${{ matrix.release }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        release: ["14.5", "15.1"]
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build and test in FreeBSD VM
+        uses: vmactions/freebsd-vm@v1.6.0
+        with:
+          release: ${{ matrix.release }}
+          copyback: false
+          cache-after-prepare: true
+          prepare: |
+            ASSUME_ALWAYS_YES=yes pkg install -y go
+          run: |
+            set -e
+            export GOFLAGS=-buildvcs=false CGO_ENABLED=0
+            freebsd-version -ku
+            go version
+            go vet ./...
+            go build ./...
+            make test-unit
+            go run ./cmd/routectl probe || true
+            sh scripts/vnet-test.sh /tmp/evidence
+            cat /tmp/evidence/abi.json /tmp/evidence/live.json

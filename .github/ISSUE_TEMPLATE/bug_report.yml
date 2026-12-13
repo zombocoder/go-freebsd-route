@@ -1,0 +1,77 @@
+name: Bug report
+description: Something in the library does not work as expected
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! Please check existing issues first.
+        For security problems, use [private reporting](https://github.com/zombocoder/go-freebsd-route/security/advisories/new) instead.
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Minimal reproduction
+      description: A small Go program or the exact API calls.
+      render: go
+    validations:
+      required: true
+
+  - type: textarea
+    id: oracle
+    attributes:
+      label: Profile and plan
+      description: The profile (redact inventories with `hwctl discover --json --redact`) and the plan or error it produced.
+      render: shell
+
+  - type: textarea
+    id: output
+    attributes:
+      label: Error messages and relevant output
+      description: Error values and panics. Remove anything you consider private.
+      render: shell
+
+  - type: input
+    id: freebsd
+    attributes:
+      label: FreeBSD version and architecture
+      description: Output of `freebsd-version -ku` and `uname -m`
+      placeholder: "15.1-RELEASE-p8 15.1-RELEASE-p8 amd64"
+    validations:
+      required: true
+
+  - type: input
+    id: go
+    attributes:
+      label: Go version
+      description: Output of `go version`
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Library version
+      description: Module version or commit hash you are using
+    validations:
+      required: true
+
+  - type: dropdown
+    id: root
+    attributes:
+      label: Does the program run as root or inside a jail?
+      options:
+        - root on the host
+        - unprivileged user on the host
+        - inside a jail
+        - inside a VNET jail
+    validations:
+      required: true

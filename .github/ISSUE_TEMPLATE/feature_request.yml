@@ -1,0 +1,32 @@
+name: Feature request
+description: Suggest an API improvement or a new rule or budget
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What do you want to do?
+      description: The task you are trying to accomplish and why the current API does not cover it.
+    validations:
+      required: true
+
+  - type: textarea
+    id: node
+    attributes:
+      label: Kernel source and evidence
+      description: For a rule, the kernel handler (file and function), the releases it applies to, its phase and range, and any measurement behind it.
+      render: shell
+
+  - type: textarea
+    id: api
+    attributes:
+      label: Proposed API
+      description: How would you like to call it from Go? Rough sketches are fine.
+      render: go
+
+  - type: checkboxes
+    id: contribute
+    attributes:
+      label: Contribution
+      options:
+        - label: I would like to implement this myself
